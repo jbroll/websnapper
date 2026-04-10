@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>WebSnapper</title>
+  <style>
+    :root {
+      --bg: #1a1a1a;
+      --panel: #252525;
+      --fg: #eaeaea;
+      --muted: #888;
+      --accent: #4a9eff;
+      --accent-hover: #6bb0ff;
+      --border: #333;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      padding: 8px;
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+    .controls select,
+    .controls button,
+    .controls label {
+      background: var(--panel);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 8px;
+      font: inherit;
+      cursor: pointer;
+    }
+    .controls button:hover,
+    .controls select:hover { border-color: var(--accent); }
+    .controls label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+    .controls input[type="checkbox"] { accent-color: var(--accent); }
+
+    .box {
+      background: #000;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 40px;
+    }
+    .box video,
+    .box canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 35vh;
+      width: auto;
+      height: auto;
+    }
+    .mirrored { transform: scaleX(-1); }
+
+    .snap-btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      padding: 8px 24px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .snap-btn:hover { background: var(--accent-hover); }
+    .snap-btn:disabled { opacity: 0.5; cursor: default; }
+
+    .row { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+    .row button {
+      background: var(--panel);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 12px;
+      font: inherit;
+      cursor: pointer;
+    }
+    .row button:hover:not(:disabled) { border-color: var(--accent); }
+    .row button:disabled { opacity: 0.4; cursor: default; }
+
+    .countdown-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 120px;
+      font-weight: bold;
+      color: white;
+      text-shadow: 0 0 20px black, 0 0 10px black;
+      background: rgba(0,0,0,0.25);
+      pointer-events: none;
+    }
+    .countdown-overlay.active { display: flex; }
+
+    .gallery {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      justify-content: center;
+      min-height: 0;
+    }
+    .gallery img {
+      width: 64px;
+      height: 48px;
+      object-fit: cover;
+      border: 2px solid transparent;
+      border-radius: 3px;
+      cursor: pointer;
+      background: #000;
+    }
+    .gallery img.selected { border-color: var(--accent); }
+
+    .status {
+      color: var(--muted);
+      font-size: 11px;
+      min-height: 14px;
+      text-align: center;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <div class="box" id="videoBox">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="countdown-overlay" id="countdown"></div>
+  </div>
+
+  <div class="controls">
+    <select id="cameraSelect" title="Camera"></select>
+    <select id="resolutionSelect" title="Resolution">
+      <option value="640x480">640×480</option>
+      <option value="1280x720" selected>1280×720</option>
+      <option value="1920x1080">1920×1080</option>
+    </select>
+    <select id="aspectSelect" title="Aspect ratio (crop)">
+      <option value="source" selected>Source</option>
+      <option value="4:3">4:3</option>
+      <option value="16:9">16:9</option>
+      <option value="1:1">1:1</option>
+    </select>
+    <select id="timerSelect" title="Countdown timer">
+      <option value="0" selected>No timer</option>
+      <option value="3">3s</option>
+      <option value="5">5s</option>
+      <option value="10">10s</option>
+    </select>
+    <select id="burstSelect" title="Burst count">
+      <option value="1" selected>1 shot</option>
+      <option value="3">3 shots</option>
+      <option value="5">5 shots</option>
+    </select>
+    <label><input type="checkbox" id="mirrorCheckbox" checked>Mirror</label>
+    <button id="pauseBtn" title="Pause/resume preview">Pause</button>
+  </div>
+
+  <button class="snap-btn" id="snapBtn">Snapshot (Space)</button>
+
+  <div class="box" id="snapBox">
+    <canvas id="canvas" width="1" height="1"></canvas>
+  </div>
+
+  <div class="row">
+    <button id="saveBtn" disabled>Save</button>
+    <button id="saveAllBtn" class="hidden">Save All</button>
+    <button id="copyBtn" disabled>Copy</button>
+    <button id="discardBtn" disabled>Discard</button>
+  </div>
+
+  <div class="gallery" id="gallery"></div>
+
+  <div class="status" id="status"></div>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const cameraSelect = document.getElementById('cameraSelect');
+    const resolutionSelect = document.getElementById('resolutionSelect');
+    const aspectSelect = document.getElementById('aspectSelect');
+    const timerSelect = document.getElementById('timerSelect');
+    const burstSelect = document.getElementById('burstSelect');
+    const mirrorCheckbox = document.getElementById('mirrorCheckbox');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const snapBtn = document.getElementById('snapBtn');
+    const saveBtn = document.getElementById('saveBtn');
+    const saveAllBtn = document.getElementById('saveAllBtn');
+    const copyBtn = document.getElementById('copyBtn');
+    const discardBtn = document.getElementById('discardBtn');
+    const gallery = document.getElementById('gallery');
+    const countdownEl = document.getElementById('countdown');
+    const statusEl = document.getElementById('status');
+
+    let currentStream = null;
+    let paused = false;
+    // Pending captures waiting to be saved/discarded: [{ blob, url, name }]
+    let pending = [];
+    let selectedIndex = -1;
+
+    function setStatus(msg) { statusEl.textContent = msg || ''; }
+
+    function updateMirror() {
+      video.classList.toggle('mirrored', mirrorCheckbox.checked);
+    }
+
+    async function listCameras() {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cams = devices.filter(d => d.kind === 'videoinput');
+        const previous = cameraSelect.value;
+        cameraSelect.innerHTML = '';
+        cams.forEach((cam, i) => {
+          const opt = document.createElement('option');
+          opt.value = cam.deviceId;
+          opt.textContent = cam.label || `Camera ${i + 1}`;
+          cameraSelect.appendChild(opt);
+        });
+        if (cams.some(c => c.deviceId === previous)) {
+          cameraSelect.value = previous;
+        }
+      } catch (err) {
+        setStatus('Error listing cameras: ' + err.message);
+      }
+    }
+
+    function stopStream() {
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+        currentStream = null;
+      }
+    }
+
+    async function startStream() {
+      stopStream();
+      const [w, h] = resolutionSelect.value.split('x').map(Number);
+      const deviceId = cameraSelect.value;
+      const constraints = {
+        video: {
+          width: { ideal: w },
+          height: { ideal: h },
+        },
+      };
+      if (deviceId) constraints.video.deviceId = { exact: deviceId };
+      try {
+        currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = currentStream;
+        paused = false;
+        pauseBtn.textContent = 'Pause';
+        // Labels only populated after permission — refresh the list.
+        await listCameras();
+        // Wait for metadata so videoWidth/Height are valid.
+        if (!video.videoWidth) {
+          await new Promise(res => video.addEventListener('loadedmetadata', res, { once: true }));
+        }
+        setStatus(`${video.videoWidth}×${video.videoHeight}`);
+      } catch (err) {
+        setStatus('Camera error: ' + err.message);
+      }
+    }
+
+    function computeCaptureRect(vw, vh) {
+      const aspect = aspectSelect.value;
+      if (aspect === 'source') {
+        return { sx: 0, sy: 0, sw: vw, sh: vh, dw: vw, dh: vh };
+      }
+      const [aw, ah] = aspect.split(':').map(Number);
+      const target = aw / ah;
+      const source = vw / vh;
+      let sw = vw, sh = vh, sx = 0, sy = 0;
+      if (source > target) {
+        sw = Math.round(vh * target);
+        sx = Math.round((vw - sw) / 2);
+      } else if (source < target) {
+        sh = Math.round(vw / target);
+        sy = Math.round((vh - sh) / 2);
+      }
+      return { sx, sy, sw, sh, dw: sw, dh: sh };
+    }
+
+    function captureFrame() {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return Promise.resolve(null);
+      const { sx, sy, sw, sh, dw, dh } = computeCaptureRect(vw, vh);
+      canvas.width = dw;
+      canvas.height = dh;
+      ctx.save();
+      if (mirrorCheckbox.checked) {
+        ctx.translate(dw, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
+      ctx.restore();
+      return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    }
+
+    function timestampName() {
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      return `websnapper-${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}` +
+             `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}` +
+             `-${String(d.getMilliseconds()).padStart(3, '0')}`;
+    }
+
+    function addPending(blob) {
+      const url = URL.createObjectURL(blob);
+      pending.push({ blob, url, name: timestampName() });
+      selectPending(pending.length - 1);
+    }
+
+    function renderGallery() {
+      gallery.innerHTML = '';
+      pending.forEach((p, i) => {
+        const img = document.createElement('img');
+        img.src = p.url;
+        img.alt = p.name;
+        if (i === selectedIndex) img.classList.add('selected');
+        img.addEventListener('click', () => selectPending(i));
+        gallery.appendChild(img);
+      });
+      saveAllBtn.classList.toggle('hidden', pending.length < 2);
+      const hasSelection = selectedIndex >= 0;
+      saveBtn.disabled = !hasSelection;
+      copyBtn.disabled = !hasSelection;
+      discardBtn.disabled = !hasSelection;
+    }
+
+    function selectPending(i) {
+      if (i < 0 || i >= pending.length) {
+        selectedIndex = -1;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        renderGallery();
+        return;
+      }
+      selectedIndex = i;
+      const img = new Image();
+      img.onload = () => {
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        ctx.drawImage(img, 0, 0);
+      };
+      img.src = pending[i].url;
+      renderGallery();
+    }
+
+    async function runCountdown(seconds) {
+      if (seconds <= 0) return;
+      countdownEl.classList.add('active');
+      for (let i = seconds; i > 0; i--) {
+        countdownEl.textContent = i;
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      countdownEl.classList.remove('active');
+      countdownEl.textContent = '';
+    }
+
+    async function takeSnapshot() {
+      if (!currentStream || paused) {
+        setStatus(paused ? 'Stream paused' : 'No active stream');
+        return;
+      }
+      snapBtn.disabled = true;
+      try {
+        await runCountdown(Number(timerSelect.value));
+        const burst = Number(burstSelect.value);
+        for (let i = 0; i < burst; i++) {
+          const blob = await captureFrame();
+          if (blob) addPending(blob);
+          if (i < burst - 1) await new Promise(r => setTimeout(r, 250));
+        }
+        setStatus(`Captured ${burst} shot${burst > 1 ? 's' : ''}`);
+      } finally {
+        snapBtn.disabled = false;
+      }
+    }
+
+    function saveBlob(blob, name) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name + '.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    function removePending(i) {
+      if (i < 0 || i >= pending.length) return;
+      URL.revokeObjectURL(pending[i].url);
+      pending.splice(i, 1);
+      if (pending.length === 0) {
+        selectedIndex = -1;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        renderGallery();
+      } else {
+        selectPending(Math.min(i, pending.length - 1));
+      }
+    }
+
+    function saveCurrent() {
+      if (selectedIndex < 0) return;
+      const p = pending[selectedIndex];
+      saveBlob(p.blob, p.name);
+      setStatus('Saved ' + p.name + '.png');
+      removePending(selectedIndex);
+    }
+
+    function saveAll() {
+      const n = pending.length;
+      pending.forEach((p, i) => setTimeout(() => saveBlob(p.blob, p.name), i * 150));
+      // Clear pending after queueing.
+      setTimeout(() => {
+        pending.forEach(p => URL.revokeObjectURL(p.url));
+        pending = [];
+        selectedIndex = -1;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        renderGallery();
+      }, n * 150 + 50);
+      setStatus(`Saving ${n} shots…`);
+    }
+
+    async function copyCurrent() {
+      if (selectedIndex < 0) return;
+      try {
+        await navigator.clipboard.write([
+          new ClipboardItem({ 'image/png': pending[selectedIndex].blob }),
+        ]);
+        setStatus('Copied to clipboard');
+      } catch (err) {
+        setStatus('Copy failed: ' + err.message);
+      }
+    }
+
+    function discardCurrent() {
+      if (selectedIndex < 0) return;
+      removePending(selectedIndex);
+      setStatus('Discarded');
+    }
+
+    function togglePause() {
+      if (!currentStream) return;
+      paused = !paused;
+      if (paused) {
+        video.pause();
+        pauseBtn.textContent = 'Resume';
+      } else {
+        video.play();
+        pauseBtn.textContent = 'Pause';
+      }
+    }
+
+    // Event wiring
+    snapBtn.addEventListener('click', takeSnapshot);
+    saveBtn.addEventListener('click', saveCurrent);
+    saveAllBtn.addEventListener('click', saveAll);
+    copyBtn.addEventListener('click', copyCurrent);
+    discardBtn.addEventListener('click', discardCurrent);
+    pauseBtn.addEventListener('click', togglePause);
+    mirrorCheckbox.addEventListener('change', updateMirror);
+    cameraSelect.addEventListener('change', startStream);
+    resolutionSelect.addEventListener('change', startStream);
+
+    document.addEventListener('keydown', (e) => {
+      const tag = e.target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        takeSnapshot();
+      }
+    });
+
+    navigator.mediaDevices.addEventListener('devicechange', listCameras);
+
+    // Init
+    updateMirror();
+    (async () => {
+      await listCameras();
+      await startStream();
+    })();
+  </script>
+</body>
+</html>

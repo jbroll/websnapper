@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=WebSnapper
+Exec=env GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no chromium --app=file:///home/john/src/websnapper/index.html --window-size=860,940 --window-position=200,80 --user-data-dir=/home/john/.config/websnapper
+Icon=camera
+Type=Application
+Terminal=false
+Categories=Utility;
